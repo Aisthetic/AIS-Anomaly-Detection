@@ -1,0 +1,10 @@
+.DS_Store
+.pytest_cache/
+.venv/
+__pycache__/
+*.pyc
+
+data/
+reports/figures/
+
+src/noaa_ais_prep.egg-info/

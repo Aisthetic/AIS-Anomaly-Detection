@@ -1,0 +1,278 @@
+\documentclass{article}
+
+% Compile from reports/latex with:
+% pdflatex ny_harbor_ais_dataset_report.tex
+% bibtex ny_harbor_ais_dataset_report
+% pdflatex ny_harbor_ais_dataset_report.tex
+% pdflatex ny_harbor_ais_dataset_report.tex
+
+\usepackage[preprint]{neurips_2024}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\title{A Reproducible AIS Trajectory Dataset for\\New York / New Jersey Harbor}
+
+\author{GenAIS Project Report}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+This report documents a reproducible ship trajectory dataset derived from NOAA MarineCadastre AIS broadcast points for the New York / New Jersey Harbor region. The dataset was prepared to match the preprocessing setup required by the trajectory clustering and anomaly detection pipeline of \citet{Zhang_2023}, but uses a U.S. port region instead of the Yantai Port study area in the original paper. The released corpus covers 2022-06-01 through 2022-06-30 inside a fixed harbor bounding box, is built with chunked ZIP processing to fit laptop-scale memory, and contains three main products: spatially filtered AIS point partitions, cleaned one-minute sub-trajectories, and train/test Transformer sequence datasets. The final processed trajectory table contains 5,459,351 point rows across 9,412 retained trajectories and 1,270 unique MMSIs, while the supervised sequence release contains 4,454,327 training samples and 910,904 test samples.
+\end{abstract}
+
+\section{Introduction}
+
+Automatic Identification System (AIS) data is a standard source for vessel trajectory analysis, route discovery, anomaly detection, and prediction. This report describes a cleaned AIS dataset prepared from NOAA MarineCadastre daily broadcast point archives \citep{noaa2022ais}. The design goal was to create a U.S. port-region dataset that is operationally compatible with the preprocessing assumptions used by the trajectory clustering and anomaly detection framework of \citet{Zhang_2023}.
+
+The dataset preparation pipeline emphasizes reproducibility and memory safety. Raw NOAA files are daily nationwide ZIP archives that are too large to load naively on a laptop. To address this, the pipeline downloads each daily file independently, filters each ZIP in streaming chunks against a harbor bounding box, standardizes columns, and writes intermediate Parquet partitions before any trajectory-level processing occurs.
+
+\section{Data Source and Study Region}
+
+The source data are NOAA MarineCadastre AIS daily broadcast point ZIP files for calendar year 2022 \citep{noaa2022ais}. The default experiment documented here targets New York / New Jersey Harbor. Table~\ref{tab:study-setup} summarizes the scope of the released dataset.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Study configuration for the released harbor dataset.}
+\label{tab:study-setup}
+\begin{tabular}{L{4.2cm}L{7.2cm}}
+\toprule
+Field & Value \\
+\midrule
+Region & New York / New Jersey Harbor \\
+Longitude range & $[-74.18,\,-73.88]$ \\
+Latitude range & $[40.48,\,40.72]$ \\
+Date range & 2022-06-01 to 2022-06-30 \\
+Raw NOAA files downloaded & 30 daily ZIP files \\
+Days with non-empty harbor subset & 29 \\
+Empty filtered day & 2022-06-12 \\
+Filtering strategy & Chunked CSV reads directly from ZIP members \\
+Train/test split policy & 80/20 by MMSI with random seed 42 \\
+Sequence task & 10-point input, 11th-point target \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Dataset Construction}
+
+\subsection{Chunked acquisition and spatial filtering}
+
+Each daily NOAA archive is downloaded only if it is missing locally. A manifest records the date, source URL, local path, file size, status, and any download error. During filtering, the pipeline reads the CSV member inside each ZIP with pandas chunking and retains only rows inside the study bounding box. The standardized intermediate schema is:
+
+\smallskip
+\noindent
+\texttt{MMSI}, \texttt{BaseDateTime}, \texttt{LAT}, \texttt{LON}, \texttt{SOG}, \texttt{COG}, \texttt{Heading}, \texttt{VesselName}, \texttt{IMO}, \texttt{CallSign}, \texttt{VesselType}, \texttt{Status}, \texttt{Length}, \texttt{Width}, \texttt{Draft}, \texttt{Cargo}, \texttt{TransceiverClass}, and \texttt{source\_date}.
+
+\subsection{Cleaning rules}
+
+The filtered points are then cleaned using the following rules:
+\begin{itemize}
+  \item \texttt{BaseDateTime} is parsed as UTC.
+  \item Rows with missing or invalid \texttt{MMSI} are removed.
+  \item Coordinates must satisfy valid global bounds and remain inside the harbor bounding box.
+  \item \texttt{SOG} is restricted to $[0, 60]$ knots.
+  \item \texttt{COG} is restricted to $[0, 360)$ degrees.
+  \item Exact duplicates are removed.
+  \item For repeated \texttt{MMSI + BaseDateTime}, the first valid row is kept.
+  \item Cleaned points are sorted by \texttt{MMSI} and \texttt{BaseDateTime}.
+\end{itemize}
+
+After spatial filtering, 3,746,931 point rows fall inside the harbor bounding box. After final deduplication and cleaning, 3,746,860 observed point rows remain.
+
+\subsection{Trajectory segmentation and interpolation}
+
+Cleaned points are grouped by MMSI and segmented into sub-trajectories using a maximum admissible time gap of 10 minutes. If
+\[
+\Delta t_i = t_i - t_{i-1} > 10 \text{ minutes},
+\]
+a new sub-trajectory begins. Otherwise, the segment is resampled to a one-minute grid. Latitude, longitude, and speed are linearly interpolated; course-over-ground is interpolated circularly through sine and cosine components to avoid discontinuities at the $0/360$ boundary.
+
+Each resulting segment receives a unique identifier of the form
+\[
+\texttt{trajectory\_id} = \texttt{MMSI} \; \texttt{\_} \; \texttt{subtrajectory\_index}.
+\]
+
+Only sub-trajectories with more than 100 one-minute points are retained. This procedure yields 38,254 candidate sub-trajectories and 9,412 retained trajectories. The final processed table contains 5,459,351 point rows; 5,208,190 of those rows are interpolated, and 251,161 are retained observed anchor points.
+
+\subsection{Train/test split and sequence generation}
+
+To avoid vessel-level leakage, the final trajectory dataset is split by MMSI rather than by row. The deterministic split produces 1,016 training MMSIs and 254 test MMSIs. The sequence learning task follows the setup used for next-point prediction in \citet{Zhang_2023}. Let
+\[
+p_i = [\mathrm{LON}, \mathrm{LAT}, \mathrm{SOG}, \mathrm{COG}]_i.
+\]
+Then each supervised sample is
+\[
+x_i = [p_i, p_{i+1}, \dots, p_{i+9}], \qquad y_i = p_{i+10}.
+\]
+Min-max normalization statistics are computed from the training trajectories only and then reused for the test set.
+
+\section{Released Artifacts}
+
+Table~\ref{tab:artifacts} summarizes the main dataset products.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Released dataset artifacts.}
+\label{tab:artifacts}
+\begin{tabular}{L{4.2cm}L{2.3cm}L{4.9cm}}
+\toprule
+Artifact & Size & Description \\
+\midrule
+\texttt{data/interim/ais\_bbox/} & 3,746,931 rows & Partitioned harbor-only point data grouped by \texttt{date=YYYY-MM-DD}. \\
+\texttt{trajectories\_clean.parquet} & 5,459,351 rows & Final one-minute processed point-level trajectory dataset. \\
+\texttt{train\_trajectories.parquet} & 4,532,257 rows & Training split of processed trajectories. \\
+\texttt{test\_trajectories.parquet} & 927,094 rows & Test split of processed trajectories. \\
+\texttt{split\_mmsi.csv} & 1,270 MMSIs & Deterministic vessel-level split assignment. \\
+\texttt{transformer\_train.npz} & 4,454,327 samples & Train arrays \texttt{X}, \texttt{y}, \texttt{trajectory\_id}, \texttt{MMSI}, \texttt{target\_time}. \\
+\texttt{transformer\_test.npz} & 910,904 samples & Test arrays with the same schema as train. \\
+\texttt{normalization\_stats.json} & 4 features & Training-set min/max for LON, LAT, SOG, and COG. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Feature Schema}
+
+The point-level processed dataset contains the 17 features in Tables~\ref{tab:schema-core} and \ref{tab:schema-meta}. These fields are the main inputs for later clustering, anomaly detection, and sequence modeling stages.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Core point-level trajectory fields in \texttt{trajectories\_clean.parquet}.}
+\label{tab:schema-core}
+\begin{tabular}{L{2.6cm}L{2.0cm}L{7.0cm}}
+\toprule
+Feature & Type & Description \\
+\midrule
+\texttt{trajectory\_id} & object & Unique retained sub-trajectory identifier, formed as \texttt{MMSI\_subtrajectoryIndex}. \\
+\texttt{MMSI} & int64 & Vessel MMSI identifier. \\
+\texttt{BaseDateTime} & datetime UTC & UTC timestamp for the point. \\
+\texttt{LAT} & float64 & Latitude in decimal degrees. \\
+\texttt{LON} & float64 & Longitude in decimal degrees. \\
+\texttt{SOG} & float64 & Speed over ground in knots. \\
+\texttt{COG} & float64 & Course over ground in degrees. \\
+\texttt{Heading} & float64 & Vessel heading in degrees from AIS. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Metadata, interpolation, and provenance fields in \texttt{trajectories\_clean.parquet}.}
+\label{tab:schema-meta}
+\begin{tabular}{L{2.8cm}L{1.8cm}L{7.0cm}}
+\toprule
+Feature & Type & Description \\
+\midrule
+\texttt{VesselName} & string & Vessel name from AIS metadata. \\
+\texttt{VesselType} & float64 & AIS vessel type code. \\
+\texttt{Status} & float64 & AIS navigational status code. \\
+\texttt{Length} & float64 & Vessel length. \\
+\texttt{Width} & float64 & Vessel width or beam. \\
+\texttt{Draft} & float64 & Vessel draft. \\
+\texttt{is\_interpolated} & bool & \texttt{True} if this point was created by one-minute interpolation. \\
+\texttt{time\_gap\_minutes\_before} & float64 & Gap to the previous point within the final trajectory table; this is typically 1.0 after resampling, and 0.0 at trajectory starts. \\
+\texttt{source\_date} & object & Source NOAA daily file date in \texttt{YYYY-MM-DD} format. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The Transformer sequence files use only the normalized feature subset
+\[
+[\mathrm{LON}, \mathrm{LAT}, \mathrm{SOG}, \mathrm{COG}],
+\]
+with a context length of 10 and a 4-dimensional next-point target. The training normalization ranges are:
+\begin{itemize}
+  \item \texttt{LON}: $[-74.18,\,-73.88004]$
+  \item \texttt{LAT}: $[40.48,\,40.72]$
+  \item \texttt{SOG}: $[0.0,\,44.2]$
+  \item \texttt{COG}: $[0.0,\,359.9999]$
+\end{itemize}
+
+\section{Statistical Summary}
+
+Table~\ref{tab:summary} summarizes the main statistics of the released processed dataset.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Key dataset statistics.}
+\label{tab:summary}
+\begin{tabular}{L{6.6cm}L{3.6cm}}
+\toprule
+Metric & Value \\
+\midrule
+Unique MMSIs & 1,270 \\
+Candidate sub-trajectories & 38,254 \\
+Retained trajectories ($>100$ points) & 9,412 \\
+Final processed point rows & 5,459,351 \\
+Observed anchor rows in final table & 251,161 \\
+Interpolated rows in final table & 5,208,190 \\
+Interpolated share & 95.40\% \\
+Average trajectory length & 580.04 \\
+Median trajectory length & 270 \\
+Minimum / maximum trajectory length & 101 / 4,389 \\
+Train MMSIs / test MMSIs & 1,016 / 254 \\
+Train sequences / test sequences & 4,454,327 / 910,904 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The trajectory length distribution is strongly right-skewed. The 10th, 50th, 90th, and 99th percentiles are 114, 270, 1,421.9, and 3,640.12 points, respectively. The speed-over-ground distribution is concentrated near zero, with mean 2.20 knots, median 0.03 knots, and maximum 44.2 knots, which is consistent with a dense harbor environment containing anchored, berthed, maneuvering, and transiting vessels.
+
+Metadata completeness varies by field. Missingness in the processed table is 45.90\% for \texttt{Draft}, 15.43\% for \texttt{Status}, 13.72\% for \texttt{Width}, 5.34\% for \texttt{Length}, 0.12\% for \texttt{VesselName}, and 0.04\% for \texttt{VesselType}. Users building vessel-type-aware models should account for these missing values explicitly.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{../figures/all_cleaned_trajectories.png}
+  \caption{All retained processed trajectories inside the New York / New Jersey Harbor bounding box, overlaid on an OpenStreetMap basemap and colored by trajectory type inferred from AIS vessel type codes.}
+  \label{fig:all-trajectories}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{../figures/interpolation_example.png}
+  \caption{Example vessel segment before and after one-minute interpolation. Interpolated points are highlighted in red in the right panel.}
+  \label{fig:interpolation}
+\end{figure}
+
+\section{Limitations and Intended Use}
+
+This release is appropriate for experiments that need a reproducible harbor-scale AIS corpus for clustering, anomaly detection, and sequence prediction, but several caveats are important.
+
+First, the processed trajectory table is a one-minute resampled representation rather than a faithful copy of the raw AIS emission cadence. As a result, the final dataset is dominated by interpolated rows. This is a deliberate consequence of matching the paper-style preprocessing assumptions for downstream trajectory modeling. Users who need the original harbor observations should work from the interim Parquet partitions rather than the final processed table.
+
+Second, the dataset covers only one harbor region and one month. It is useful for methodology development and controlled benchmarking, but it should not be treated as a global or seasonally representative AIS sample. Third, one day in the study window (2022-06-12) contains no rows inside the chosen bounding box after filtering, so coverage is effectively 29 harbor-active days.
+
+\section{Reproducibility}
+
+All numbers in this report were produced from the artifacts generated by the local pipeline on 2026-05-27. The pipeline is configured by \texttt{configs/ny\_harbor\_2022\_06.yaml} and can be reproduced by running:
+
+\begin{verbatim}
+python src/run_pipeline.py --config configs/ny_harbor_2022_06.yaml --make-plots
+\end{verbatim}
+
+The implementation downloads NOAA daily archives, filters ZIP members in chunks, builds processed trajectories, writes train/test splits, emits sequence arrays, and generates the figures used in this report.
+
+\section{Conclusion}
+
+The released New York / New Jersey Harbor AIS dataset provides a clean and reproducible bridge between raw NOAA MarineCadastre broadcasts and downstream clustering or anomaly detection workflows. It preserves vessel identity at the MMSI level for leakage-safe splits, exposes a point-level trajectory table with explicit interpolation markers, and provides ready-to-use sequence arrays for Transformer-style next-point prediction. This makes it a practical U.S. port-region surrogate for methods that follow the preprocessing assumptions of \citet{Zhang_2023}.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

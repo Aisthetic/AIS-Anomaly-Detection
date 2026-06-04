@@ -1,0 +1,156 @@
+\documentclass{article}
+
+\usepackage[preprint]{neurips_2024}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\title{Results Section for Liu-Style AIS Trajectory Clustering\\and Anomaly Detection on New York Harbor}
+\author{GenAIS Project Report}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+This document presents a paper-style results section for the Liu trajectory clustering and anomaly detection pipeline applied to the corrected New York / New Jersey Harbor AIS dataset. The presentation follows the structure of the experimental section in Zhang et al. (2023), while using NOAA MarineCadastre AIS data for June 2022 instead of the original Yantai Port dataset. The reported results are based on the corrected preprocessing pipeline that removes physically impossible land-crossing trajectories before trajectory clustering, Transformer training, and anomaly detection.
+\end{abstract}
+
+\section{Results}
+
+\subsection{AIS data preprocessing and corrected trajectory construction}
+
+The source data were NOAA MarineCadastre AIS daily broadcast point archives for 2022-06-01 through 2022-06-30, restricted to the New York / New Jersey Harbor study area from the NOAA MarineCadastre AIS Data Handler. After chunked spatial filtering, cleaning, and vessel-wise sub-trajectory construction, the final corrected trajectory corpus contains 3,079,971 point rows across 6,544 retained trajectories and 1,112 unique MMSIs. In contrast to the earlier broken build, the corrected interpolation logic preserves off-minute AIS observations before filling true one-minute gaps, and the final processed trajectories contain zero coastline-crossing segments.
+
+The preprocessing stage yielded 1,173,778 candidate sub-trajectories before the $>100$-point retention rule, with 1,198,117 interpolated rows in the final table. Fig.~\ref{fig:preprocessed-trajectories} shows the corrected harbor-wide trajectory map. The dominant fairways toward the Upper Bay, the Hudson/East River corridor, and the offshore approach channel remain clearly visible after correction.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{../figures/all_cleaned_trajectories.png}
+  \caption{Corrected processed trajectories in the New York / New Jersey Harbor region after cleaning, sub-trajectory splitting, one-minute interpolation, and coastline sanity filtering.}
+  \label{fig:preprocessed-trajectories}
+\end{figure}
+
+\subsection{Trajectory compression and clustering analysis}
+
+Following Zhang et al. (2023), the corrected one-minute trajectories were compressed using the MDL criterion before pairwise trajectory comparison. The corrected harbor corpus contains 6,544 retained trajectories and 827,226 MDL feature points, corresponding to an overall compression ratio of 0.2686. Candidate-pair pruning reduced the clustering workload to 99,215 trajectory pairs before DTW computation.
+
+The sparse DTW + DBSCAN stage produced 124 clusters, with a clustered fraction of 0.7656 and a largest cluster size of 2,255 trajectories. This clustering structure is more heterogeneous than the original Yantai Port experiment, which is expected because the New York Harbor region includes dense mixed traffic with cargo, passenger, tug, tanker, leisure, and service movements in overlapping waterways. Fig.~\ref{fig:cluster-routes} visualizes the clustered normal trajectories, while Fig.~\ref{fig:cluster-medoids} shows representative medoid routes.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Type-aware clustering summary for the corrected New York Harbor corpus.}
+\label{tab:cluster-summary}
+\begin{tabular}{L{3.3cm}r r r r}
+\toprule
+Type group & Trajectories & Clusters & Clustered fraction & $\varepsilon$ used \\
+\midrule
+Cargo & 487 & 11 & 0.6756 & 85.39 \\
+Passenger & 1,088 & 17 & 0.8401 & 60.98 \\
+Tanker & 317 & 11 & 0.6656 & 39.90 \\
+Tug / Towing & 3,040 & 28 & 0.8438 & 70.19 \\
+Service / Support & 298 & 15 & 0.4497 & 108.28 \\
+Leisure / Sailing & 690 & 16 & 0.7275 & 20.81 \\
+Other & 531 & 22 & 0.6252 & 39.13 \\
+Unknown & 68 & 3 & 0.2794 & 80.49 \\
+Fishing & 7 & 0 & 0.0000 & -- \\
+Special Ops & 14 & 1 & 0.2857 & 41.25 \\
+High-Speed Craft & 4 & 0 & 0.0000 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{../figures/paper_method/cluster_routes.png}
+  \caption{Normal trajectories after DBSCAN clustering, colored by cluster assignment. The strongest modes correspond to major inbound and outbound harbor channels and repetitive tug-assist movements.}
+  \label{fig:cluster-routes}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{../figures/paper_method/cluster_medoids.png}
+  \caption{Representative medoid trajectories from the clustered normal-motion corpus.}
+  \label{fig:cluster-medoids}
+\end{figure}
+
+\subsection{Transformer trajectory prediction and anomaly detection}
+
+The normal-motion corpus obtained from clustering was divided by MMSI into train, validation, and test subsets. The resulting corrected corpus contains 1,207,945 training rows, 184,082 validation rows, and 403,118 test rows, with 648, 72, and 181 MMSIs respectively. Following the paper-style supervised framing, the model uses 10 consecutive points as input and predicts the 11th point, with the feature vector
+\[
+X_t = [\mathrm{LON}_t, \mathrm{LAT}_t, \mathrm{SOG}_t, \mathrm{COG}_t].
+\]
+
+The encoder-only Transformer regressor converged smoothly on the corrected corpus. Training ran for 26 epochs with early stopping, and the best validation loss was 0.005209 at epoch 21. The learning curves are shown in Fig.~\ref{fig:training-history}.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.9\linewidth]{../figures/paper_method/training_history.png}
+  \caption{Training and validation loss for the paper-style Transformer regressor on the corrected normal-motion corpus.}
+  \label{fig:training-history}
+\end{figure}
+
+To mirror the paper's prediction-error presentation, Table~\ref{tab:prediction-error} summarizes the held-out next-step prediction error on the real corrected test corpus. The mean position error is 166.04~m, the mean course error is 25.21$^\circ$, and the mean speed error is 0.323~kn. The maximum errors remain much larger, reflecting the presence of truly difficult held-out trajectories and operationally irregular vessel behavior in the harbor.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Prediction error of the corrected Transformer model on the held-out New York Harbor test corpus.}
+\label{tab:prediction-error}
+\begin{tabular}{L{2.8cm}r r}
+\toprule
+Trajectory feature & Mean error & Maximum error \\
+\midrule
+Position (m) & 166.04 & 2168.67 \\
+Course ($^\circ$) & 25.21 & 180.00 \\
+Speed (kn) & 0.323 & 17.16 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The anomaly detection logic follows the thresholding structure described in Zhang et al. (2023). A positional deviation above 250~m is treated as an alert, while deviations between 150~m and 250~m are treated as warnings only when accompanied by abnormal speed or course. On the real held-out test set, this produced 65,663 alert rows, 66,993 warning rows, and 258,832 non-warning rows.
+
+Because the NOAA corpus does not come with human-labeled anomaly ground truth, a deterministic synthetic anomaly benchmark was used for controlled evaluation. Four scenario families were injected into held-out normal trajectories: lateral offset, course shift, acceleration, and deceleration. Let $M$ be the total number of injected anomaly rows and $N$ the number of missed anomaly rows. As in the paper, the detection rate is computed as
+\[
+\mathrm{DR} = 1 - \frac{N}{M}.
+\]
+For the corrected harbor build, the overall detection rate was 0.4709, with 2,860 detected anomaly rows out of 6,073 injected anomaly rows. Table~\ref{tab:synthetic-results} reports the scenario-wise results.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Synthetic anomaly detection results for the corrected New York Harbor corpus.}
+\label{tab:synthetic-results}
+\begin{tabular}{L{2.7cm}r r r r}
+\toprule
+Scenario & Anomaly rows & Detected & Missed & False positives \\
+\midrule
+Lateral offset & 1,887 & 852 & 1,035 & 29,230 \\
+Course shift & 1,590 & 782 & 808 & 35,209 \\
+Acceleration & 1,296 & 669 & 627 & 35,985 \\
+Deceleration & 1,300 & 557 & 743 & 30,251 \\
+\midrule
+Total & 6,073 & 2,860 & 3,213 & 130,675 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The corrected geometry materially improved the anomaly pipeline relative to the earlier broken build, particularly by eliminating interpolation-induced land crossings and reducing artificial route distortion before clustering and prediction. Nevertheless, the corrected New York Harbor benchmark remains more difficult than the small illustrative anomaly examples in \citet{Zhang_2023}, as shown by the substantial false-positive burden and the moderate detection rate on mixed harbor traffic.
+
+\subsection{Discussion relative to the original paper}
+
+The results are similar in structure to the original paper but not numerically comparable on a one-to-one basis because the study region, vessel mix, and labeling protocol differ. The original paper reported 13 main trajectory clusters in Yantai Port, whereas the corrected New York Harbor corpus yielded 124 clusters under type-aware sparse DBSCAN. This larger number is consistent with a busier, more heterogeneous harbor. Likewise, the paper reported anomaly-detection accuracy on two manually chosen abnormal trajectories, whereas the present benchmark reports held-out prediction error on the full test corpus and synthetic anomaly detection across four controlled scenario families.
+
+Overall, the corrected pipeline demonstrates that the Liu-style method transfers operationally to NOAA MarineCadastre AIS data, but also reveals that large mixed-traffic harbor data produce a more challenging anomaly-detection regime than the original paper's narrowly illustrated cases.
+
+\end{document}

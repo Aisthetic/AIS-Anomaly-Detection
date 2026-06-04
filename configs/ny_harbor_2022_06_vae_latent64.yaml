@@ -1,0 +1,91 @@
+experiment_name: ny_harbor_2022_06
+region_name: new_york_new_jersey_harbor
+start_date: 2022-06-01
+end_date: 2022-06-30
+download_url_pattern: "https://coast.noaa.gov/htdata/CMSP/AISDataHandler/{year}/AIS_{year}_{month:02d}_{day:02d}.zip"
+
+bbox:
+  min_lon: -74.18
+  max_lon: -73.88
+  min_lat: 40.48
+  max_lat: 40.72
+
+processing:
+  chunk_size: 100000
+  max_sog_knots: 60.0
+  max_gap_minutes: 10
+  min_subtrajectory_points: 100
+  sequence_length: 10
+  train_fraction: 0.8
+  random_seed: 42
+  filter_land_crossings: true
+  land_mask_geojson_url: "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_land.geojson"
+  land_mask_cache_path: data/external/ne_10m_land.geojson
+
+paths:
+  raw_dir: data/raw/noaa_ais
+  interim_dir: data/interim/ais_bbox
+  processed_dir: data/processed
+  figures_dir: reports/figures
+
+paper_method:
+  output_dir: data/processed/paper_method
+  dtw_feature_columns: [x_m, y_m, SOG, COG]
+  dtw_normalization: minmax_global
+  dtw_cog_mode: wrapped_degrees
+  dtw_window: null
+  dtw_workers: null
+  mdl_cost_advantage: 0.0
+  start_radius_m: 3000.0
+  end_radius_m: 3000.0
+  grid_cell_size_m: 2000.0
+  duration_ratio_max: 3.0
+  path_length_ratio_max: 3.0
+  mean_heading_diff_max_deg: 45.0
+  require_same_type_group: true
+  dbscan_min_samples: 4
+  dbscan_eps_quantile: 0.90
+  dbscan_eps_fallback_quantile: 0.95
+  dbscan_min_cluster_count: 2
+  dbscan_min_clustered_fraction: 0.20
+  normal_only_split_seed: 42
+  transformer_validation_fraction: 0.10
+  d_model: 64
+  nhead: 4
+  num_encoder_layers: 2
+  dim_feedforward: 128
+  dropout: 0.1
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  max_epochs: 30
+  early_stopping_patience: 5
+  batch_size_cpu: 512
+  batch_size_gpu: 4096
+  position_warning_m: 150.0
+  position_alert_m: 250.0
+  speed_error_fraction: 0.03
+  speed_error_floor_knots: 0.3
+  course_error_threshold_deg: 5.0
+  synthetic_seed: 42
+
+vae_method:
+  output_dir: data/processed/vae_method_latent64
+  window_length_minutes: 30
+  window_stride_minutes: 1
+  validation_fraction: 0.10
+  feature_columns: [x_m, y_m, SOG, sin_COG, cos_COG]
+  latent_dim_candidates: [64]
+  beta_candidates: [0.001, 0.01, 0.05]
+  hidden_dim: 256
+  batch_size_cpu: 512
+  batch_size_gpu: 4096
+  max_epochs: 50
+  early_stopping_patience: 8
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  random_seed: 42
+  cluster_min_cluster_size: 50
+  cluster_min_samples: 10
+  threshold_quantile: 0.99
+  beta_warmup_epochs: 10
+  synthetic_seed: 42

@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "noaa-ais-prep"
+version = "0.1.0"
+description = "Chunked NOAA MarineCadastre AIS preprocessing pipeline"
+requires-python = ">=3.10"
+dependencies = [
+  "matplotlib>=3.8",
+  "numpy>=1.26",
+  "pandas>=2.1",
+  "Pillow>=10.0.0",
+  "pyarrow>=15.0.0",
+  "PyYAML>=6.0.1",
+  "requests>=2.31",
+  "scikit-learn>=1.4",
+  "shapely>=2.0",
+  "torch>=2.2",
+  "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+py-modules = [
+  "compute_paper_dtw",
+  "cluster_paper_trajectories",
+  "build_paper_sequences",
+  "train_paper_transformer",
+  "detect_paper_anomalies",
+  "prepare_paper_method",
+  "download_noaa_ais",
+  "filter_bbox",
+  "preprocess_trajectories",
+  "build_sequences",
+  "quality_report",
+  "run_pipeline",
+  "run_paper_method",
+  "tune_paper_method",
+  "build_vae_windows",
+  "train_beta_vae",
+  "cluster_vae_latent",
+  "detect_vae_anomalies",
+  "report_vae_method",
+  "run_vae_method",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["noaa_ais_prep*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
